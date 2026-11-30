@@ -215,8 +215,23 @@ CLOSERS = [
     "🚀 لا تفوّت العرض",
 ]
 # سطر ثابت يُضاف تحت السعر في كل منشور (اتركه فاضياً "" لإيقافه)
-EXTRA_LINE = "🔺خصم اضافي مع بنك الأول."
+EXTRA_LINE = ""
 _last = {"layout": -1}
+
+
+MAX_TITLE = 70  # أقصى طول للعنوان (غيّره لو تبغاه أقصر أو أطول)
+
+
+def shorten_title(title, max_len=MAX_TITLE):
+    """يختصر عنوان المنتج: يقص عند أول فاصل، ثم عند حد الطول"""
+    title = re.sub(r"\s+", " ", title).strip()
+    parts = re.split(r"\s[-–—|]\s|[,،|(\[:]", title)
+    short = parts[0].strip()
+    if len(short) < 15 and len(parts) > 1:
+        short = (short + " " + parts[1].strip()).strip()
+    if len(short) > max_len:
+        short = short[:max_len].rsplit(" ", 1)[0]
+    return short.strip(" -–—|,،:") or title[:max_len]
 
 
 def build_price(now, before):
@@ -248,6 +263,7 @@ def build_price(now, before):
 
 def build_message(url, title, now, before):
     """يبني نص المنشور بأسلوب مختلف كل مرة"""
+    title = shorten_title(title)
     price = build_price(now, before)
     opener = random.choice(OPENERS)
     closer = random.choice(CLOSERS)
