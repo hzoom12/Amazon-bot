@@ -34,6 +34,14 @@ MARKETPLACE = "www.amazon.sa"
 # لغة تفاصيل المنتج (عربي). لو ما نفعت غيّرها من Render إلى en_AE
 LANGUAGE = os.environ.get("CREATORS_LANGUAGE", "ar_AE")
 
+# كشف عروض أسبوع التوفير: لو كلمة من هذي ظهرت في شارة العرض (Badge) نضيف السطر
+DEAL_KEYWORDS = [
+    k.strip().lower()
+    for k in os.environ.get("DEAL_KEYWORDS", "توفير,saving").split(",")
+    if k.strip()
+]
+DEAL_LINE = os.environ.get("DEAL_LINE", "🔷يشمله خصم اسبوع التوفير 20٪")
+
 SHORT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,"
@@ -121,6 +129,7 @@ def call_get_items(asin, token, lang=LANGUAGE):
             "itemInfo.title",
             "offersV2.listings.price",
             "offersV2.listings.availability",
+            "offersV2.listings.dealDetails",
         ],
     }
     if lang:
@@ -141,7 +150,7 @@ def get_item_details(url):
     final_link = f"https://www.amazon.sa/dp/{asin}?tag={MY_TAG}" if asin else url
     if not asin:
         logger.error(f"No ASIN found: {url} -> {expanded}")
-        return None, "", "", "", final_link
+        return None, "", "", "", final_link, ""
 
     try:
         res = call_get_items(asin, get_token())
@@ -155,17 +164,17 @@ def get_item_details(url):
             logger.error(
                 f"GetItems error {res.status_code} for {asin}: {res.text[:400]}"
             )
-            return None, "", "", "", final_link
+            return None, "", "", "", final_link, ""
         data = res.json()
     except Exception as e:
         logger.error(f"Creators API failure for {asin}: {e}")
-        return None, "", "", "", final_link
+        return None, "", "", "", final_link, ""
 
     result = data.get("itemsResult") or data.get("itemResults") or {}
     items = result.get("items") or []
     if not items:
         logger.error(f"No items returned for {asin}: {str(data)[:400]}")
-        return None, "", "", "", final_link
+        return None, "", "", "", final_link, ""
     item = items[0]
 
     title = ((item.get("itemInfo") or {}).get("title") or {}).get(
@@ -173,7 +182,7 @@ def get_item_details(url):
     )
     if not title:
         logger.error(f"No title for {asin}")
-        return None, "", "", "", final_link
+        return None, "", "", "", final_link, ""
 
     img_url = (
         ((item.get("images") or {}).get("primary") or {}).get("large") or {}
@@ -181,11 +190,16 @@ def get_item_details(url):
 
     price_now = ""
     price_before = ""
+    deal_badge = ""
     listings = (item.get("offersV2") or {}).get("listings") or []
     if listings:
         listing = next(
             (l for l in listings if l.get("isBuyBoxWinner")), listings[0]
         )
+        deal = listing.get("dealDetails")
+        if deal:
+            deal_badge = str(deal.get("badge") or "")
+            logger.info(f"Deal on {asin}: {deal}")
         price = listing.get("price") or {}
         now = (price.get("money") or {}).get("amount")
         before = ((price.get("savingBasis") or {}).get("money") or {}).get(
@@ -195,7 +209,7 @@ def get_item_details(url):
         if now is not None and before is not None and float(before) > float(now):
             price_before = fmt(before)
 
-    return title, price_now, price_before, img_url, final_link
+    return title, price_now, price_before, img_url, final_link, deal_badge
 
 
 # ---------- تنويع أسلوب النشر ----------
@@ -234,6 +248,12 @@ def shorten_title(title, max_len=MAX_TITLE):
     return short.strip(" -–—|,،:") or title[:max_len]
 
 
+def deal_line_for(badge):
+    if badge and any(k in badge.lower() for k in DEAL_KEYWORDS):
+        return DEAL_LINE
+    return ""
+
+
 def build_price(now, before):
     pct = saved = None
     try:
@@ -261,15 +281,16 @@ def build_price(now, before):
     return random.choice(options)
 
 
-def build_message(url, title, now, before):
+def build_message(url, title, now, before, deal_badge=""):
     """يبني نص المنشور بأسلوب مختلف كل مرة"""
     title = shorten_title(title)
+    deal_line = deal_line_for(deal_badge)
     price = build_price(now, before)
     opener = random.choice(OPENERS)
     closer = random.choice(CLOSERS)
 
     def make(t):
-        parts = [x for x in (price, EXTRA_LINE) if x]
+        parts = [x for x in (price, EXTRA_LINE, deal_line) if x]
         p = ("\n".join(parts) + "\n\n") if parts else ""
         layouts = [
             f"{url}\n\n{t}\n\n{p}------",
@@ -304,7 +325,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     # يشتغل في خيط منفصل عشان ما يوقف البوت أثناء الانتظار
-    title, price_now, price_before, img, final_link = await asyncio.to_thread(
+    (
+        title,
+        price_now,
+        price_before,
+        img,
+        final_link,
+        deal_badge,
+    ) = await asyncio.to_thread(
         get_item_details, original_url
     )
 
@@ -316,7 +344,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    msg = build_message(original_url, title, price_now, price_before)
+    msg = build_message(
+        original_url, title, price_now, price_before, deal_badge
+    )
 
     # الرد في الخاص
     if img:
