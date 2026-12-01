@@ -37,7 +37,13 @@ LANGUAGE = os.environ.get("CREATORS_LANGUAGE", "ar_AE")
 # كشف عروض أسبوع التوفير: لو كلمة من هذي ظهرت في شارة العرض (Badge) نضيف السطر
 DEAL_KEYWORDS = [
     k.strip().lower()
-    for k in os.environ.get("DEAL_KEYWORDS", "توفير,saving").split(",")
+    for k in os.environ.get("DEAL_KEYWORDS", "توفير,saving,saver").split(",")
+    if k.strip()
+]
+# كلمات تكتبها بجانب الرابط لإضافة سطر أسبوع التوفير يدوياً
+MANUAL_TRIGGERS = [
+    k.strip().lower()
+    for k in os.environ.get("DEAL_TRIGGERS", "توفير,saver").split(",")
     if k.strip()
 ]
 DEAL_LINE = os.environ.get("DEAL_LINE", "🔷يشمله خصم اسبوع التوفير 20٪")
@@ -281,10 +287,10 @@ def build_price(now, before):
     return random.choice(options)
 
 
-def build_message(url, title, now, before, deal_badge=""):
+def build_message(url, title, now, before, deal_badge="", force_deal=False):
     """يبني نص المنشور بأسلوب مختلف كل مرة"""
     title = shorten_title(title)
-    deal_line = deal_line_for(deal_badge)
+    deal_line = DEAL_LINE if force_deal else deal_line_for(deal_badge)
     price = build_price(now, before)
     opener = random.choice(OPENERS)
     closer = random.choice(CLOSERS)
@@ -344,8 +350,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # لو كتبت كلمة "توفير" بجانب الرابط نضيف سطر أسبوع التوفير
+    extra_text = text.replace(original_url, "").lower()
+    force_deal = any(k in extra_text for k in MANUAL_TRIGGERS)
+
     msg = build_message(
-        original_url, title, price_now, price_before, deal_badge
+        original_url, title, price_now, price_before, deal_badge, force_deal
     )
 
     # الرد في الخاص
