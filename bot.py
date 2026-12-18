@@ -220,22 +220,32 @@ def get_item_details(url):
 
 # ---------- تنويع أسلوب النشر ----------
 OPENERS = [
-    "🔥 عرض ما يتفوّت",
+    "🔥 سعر أسطوري",
     "⚡ صيدة اليوم",
+    "👀 شوفوا هالعرض",
+    "💥 لقطة ما تتعوض",
+    "🎯 هذا اللي كنت تدور عليه",
+    "😍 عرض حلو",
+    "🚨 تنبيه عرض",
+    "🤩 يا سلام على هالسعر",
+    "📢 عرض جديد",
     "🛒 فرصة للتوفير",
-    "💥 خصم يستاهل",
-    "✨ اختيار تسوق بذكاء",
-    "🎯 عرض مميز",
-    "👀 لقطة اليوم",
 ]
 CLOSERS = [
-    "⏳ الأسعار تتغير بسرعة، لا تتأخر",
-    "✅ اطلبه قبل ما يتغير السعر",
-    "🛍️ تسوق بذكاء",
-    "🚀 لا تفوّت العرض",
+    "⏳ لا تتأخر، الأسعار تتغير",
+    "🏃 الحق عليه قبل لا يتغير السعر",
+    "✅ اطلبه قبل لا ينتهي العرض",
+    "🚀 لا يفوتك",
+    "🏃 تلحق ما تلحق",
+    "😉 استغل العرض وانت فيه",
+    "👌 سعر يستاهل تجرب",
+    "🛍️ لا تخليه يفوتك",
 ]
 # سطر ثابت يُضاف تحت السعر في كل منشور (اتركه فاضياً "" لإيقافه)
 EXTRA_LINE = ""
+# لو كتبت كلمة "كود" بجانب الرابط يضيف هذا السطر (كودك موجود في الرسالة المثبتة)
+CODE_LINE = os.environ.get("CODE_LINE", "📌 لا تنسى كودي موجود في المثبتة")
+CODE_WORD = re.compile(r"(?<![\u0600-\u06FFA-Za-z0-9])كود(?![\u0600-\u06FFA-Za-z0-9])")
 _last = {"layout": -1}
 
 
@@ -271,42 +281,51 @@ def build_price(now, before):
 
     if before and now and pct:
         options = [
-            f"❌ كان ~{before} ريال~ \n✅ *والان {now} ريال* 🔥",
-            f"💰 السعر: *{now} ريال* بدل {before} ريال",
-            f"🏷️ خصم {pct}%\nمن {before} إلى *{now} ريال*",
-            f"📉 نزل من {before} إلى *{now} ريال* (وفّرت {saved} ريال)",
+            f"❌ كان ~{before} ريال~ \n✅ *والحين {now} ريال* 🔥",
+            f"💰 بـ *{now} ريال* بس بدل {before}",
+            f"🏷️ خصم {pct}% يعني من {before} نزل لـ *{now} ريال*",
+            f"📉 نزل من {before} إلى *{now} ريال*، يعني وفّرت {saved} ريال",
+            f"🤯 تخيل! {before} صار *{now} ريال* بس",
+            f"✅ سعره *{now} ريال* وكان {before}",
+            f"🔻 من {before} إلى *{now} ريال* والخصم {pct}%",
         ]
     elif now:
         options = [
-            f"✅ *والان {now} ريال* 🔥",
-            f"💰 السعر: *{now} ريال*",
+            f"✅ *والحين {now} ريال* 🔥",
+            f"💰 سعره *{now} ريال* بس",
             f"🏷️ بـ *{now} ريال* فقط",
+            f"👌 *{now} ريال* وبس",
         ]
     else:
         return ""
     return random.choice(options)
 
 
-def build_message(url, title, now, before, deal_badge="", force_deal=False):
+def build_message(
+    url, title, now, before, deal_badge="", force_deal=False, show_code=False
+):
     """يبني نص المنشور بأسلوب مختلف كل مرة"""
     title = shorten_title(title)
     deal_line = DEAL_LINE if force_deal else deal_line_for(deal_badge)
+    code_line = CODE_LINE if show_code else ""
     price = build_price(now, before)
     opener = random.choice(OPENERS)
     closer = random.choice(CLOSERS)
 
     def make(t):
-        parts = [x for x in (price, EXTRA_LINE, deal_line) if x]
+        parts = [x for x in (price, EXTRA_LINE, deal_line, code_line) if x]
         p = ("\n".join(parts) + "\n\n") if parts else ""
         layouts = [
             f"{url}\n\n{t}\n\n{p}------",
             f"{url}\n\n{opener}\n\n{t}\n\n{p}".rstrip(),
             f"{url}\n\n{opener}\n{t}\n\n{p}{closer}",
             f"{url}\n\n{t}\n\n{p}{closer}",
+            f"{url}\n\n{opener}: {t}\n\n{p}".rstrip(),
+            f"{url}\n\n{t}\n\n{opener}\n{p}{closer}",
         ]
         return layouts
 
-    choices = [i for i in range(4) if i != _last["layout"]]
+    choices = [i for i in range(6) if i != _last["layout"]]
     idx = random.choice(choices)
     _last["layout"] = idx
     msg = make(title)[idx]
@@ -350,12 +369,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # لو كتبت كلمة "توفير" بجانب الرابط نضيف سطر أسبوع التوفير
-    extra_text = text.replace(original_url, "").lower()
-    force_deal = any(k in extra_text for k in MANUAL_TRIGGERS)
+    # الكلمات المكتوبة بجانب الرابط: "كود" يضيف سطر الكود، و"توفير" يضيف سطر أسبوع التوفير
+    extra_raw = text.replace(original_url, " ")
+    show_code = bool(CODE_WORD.search(extra_raw))
+    force_deal = any(k in extra_raw.lower() for k in MANUAL_TRIGGERS)
 
     msg = build_message(
-        original_url, title, price_now, price_before, deal_badge, force_deal
+        original_url,
+        title,
+        price_now,
+        price_before,
+        deal_badge,
+        force_deal,
+        show_code,
     )
 
     # الرد في الخاص
